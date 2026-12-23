@@ -1,12 +1,10 @@
 import './style.css';
 import { MODEL_ID } from '../shared/runtime-prompt.js';
 import { normaliseReading, tidy, toNumber } from '../lib/reading.js';
+import { VERIFY_TOLERANCE, cap, course, finding, fmt, keyFacts, pitchRange, summaryText, trendText, whatText } from './insight.js';
 
 // ---------- fixed things, in one place ----------
 
-// Verify tolerance, the one constant. A value matches when it is within the larger of
-// ABS units or REL of the record's value.
-const VERIFY_TOLERANCE = { abs: 3, rel: 0.05 };
 const TOLERANCE_TEXT = `within ${VERIFY_TOLERANCE.abs} units or ${VERIFY_TOLERANCE.rel * 100}%, whichever is larger`;
 
 const CALL_TIMEOUT_MS = 100000; // the server gives the model up to 90 s
@@ -230,7 +228,7 @@ function envelope(gain, from, to, peak = 1) {
 }
 
 function scaleNow() {
-  return state.table;
+  return state.table.pitch;
 }
 
 function pitchFor(value, scale) {
@@ -276,8 +274,8 @@ function act() {
 }
 const alive = (seq) => seq === state.seq;
 
-// One continuous voice that glides from point to point. parts: [{ si, values }], one per series.
-// A missing value is a short silence. 600 ms of silence between two series.
+// One continuous voice that glides from point to point. parts: [{ si, at, values }], one per series; at[i] is the place
+// of values[i] in its series. A missing value is a short silence. 600 ms of silence between two series.
 function glide(parts, slot, scale = scaleNow()) {
   stopSound();
   const ctx = audio();
@@ -293,9 +291,9 @@ function glide(parts, slot, scale = scaleNow()) {
       part.values.forEach((val, pi) => {
         state.timers.push(setTimeout(() => {
           clearSounding();
-          const c = cellAt(part.si, pi);
+          const c = cellAt(part.si, part.at[pi]);
           if (c) c.classList.add('sounding');
-          moveMarker(part.si, pi); // the marker on the redrawn chart moves as the melody plays
+          moveMarker(part.si, part.at[pi]); // the marker on the redrawn chart moves as the melody plays
           if (pi === 0 && part.label) el.status.textContent = part.label;
         }, (base + pi * slot) * 1000 + 50));
       });
@@ -332,24 +330,20 @@ function glide(parts, slot, scale = scaleNow()) {
   });
 }
 
-// One series: at most 3.6 s, shorter for few points, never under 1.2 s.
+// One series: at most 3.6 s, shorter for few points, never under 1.2 s. A total is not a step in the melody.
 function playSeries(si) {
   const s = state.table.series[si];
-  const vals = s.points.map((p) => p.value);
+  const points = course(state.table, s);
+  const vals = points.map((p) => p.value);
   if (!state.plot || state.plot.active !== si) drawPlot(si);
   const seconds = Math.min(SOUND.chartSeconds, Math.max(SOUND.seriesMin, vals.length * SOUND.seriesSlot));
-  return glide([{ si, values: vals, label: `Playing ${s.name}.` }], seconds / vals.length);
+  return glide([{ si, at: points.map((p) => s.points.indexOf(p)), values: vals, label: `Playing ${s.name}.` }], seconds / vals.length);
 }
 
 // The series in focus: the one holding the table's tab stop; the first by default.
 function currentSeries() {
   const c = el.tBody.querySelector('.cell[tabindex="0"]');
   return c ? Number(c.dataset.s) : 0;
-}
-
-function seriesWord(n) {
-  const panel = /panel/i.test(state.table.kind);
-  return panel ? (n === 1 ? 'panel' : 'panels') : 'series';
 }
 
 // Stepping: one soft note of about 200 ms.
@@ -607,6 +601,7 @@ function renderReading(reading) {
   const table = normaliseReading(reading);
   state.table = table;
   if (!table.count) return;
+  table.pitch = pitchRange(table);
   renderTable(table);
   el.play.disabled = false;
   el.verify.disabled = false;
@@ -666,93 +661,6 @@ async function announceReading() {
 }
 
 // ---------- what the chart says: plain code on the table the call returned ----------
-
-const known = (s) => s.points.filter((p) => p.value !== null);
-const shortUnit = (t) => (t.unit && t.unit.length <= 8 ? ` ${t.unit}` : '');
-
-function whatText(t) {
-  const n = t.series.length;
-  const xr = t.xs.length > 1 ? `${t.xs[0]} to ${t.xs[t.xs.length - 1]}` : (t.xs[0] || '');
-  return `${cap(t.kind)}${t.title ? `: ${t.title}` : ''}. ${n} ${seriesWord(n)}, ${xr}${t.unit ? `, in ${t.unit}` : ''}.`;
-}
-
-// The single most notable finding, in this order: an overtake; the fastest growth; the largest value.
-function finding(t) {
-  const kind = t.kind.toLowerCase();
-  const ordered = !/heat/.test(kind); // a heatmap row is not a course over time
-  const lineLike = ordered && !/panel|bar/.test(kind);
-  const tol = (v) => Math.max(VERIFY_TOLERANCE.abs, VERIFY_TOLERANCE.rel * Math.abs(v));
-  if (lineLike && t.series.length > 1) {
-    let best = null;
-    t.series.forEach((A, a) => t.series.forEach((B, b) => {
-      if (a === b) return;
-      for (let i = 1; i < Math.min(A.points.length, B.points.length); i += 1) {
-        const a0 = A.points[i - 1].value, a1 = A.points[i].value, b0 = B.points[i - 1].value, b1 = B.points[i].value;
-        if ([a0, a1, b0, b1].some((v) => v === null)) continue;
-        if (b0 - a0 > tol(b0) && a1 - b1 > tol(b1) && (!best || i > best.i || (i === best.i && a1 - b1 > best.gap))) {
-          best = { i, gap: a1 - b1, a, text: `${A.name} overtakes ${B.name} in ${A.points[i].x}.` };
-        }
-      }
-    }));
-    if (best) return { text: best.text, si: best.a };
-  }
-  if (ordered) {
-    let best = null;
-    t.series.forEach((s, si) => {
-      const k = known(s);
-      if (k.length < 2 || k[0].value <= 0) return;
-      const mult = k[k.length - 1].value / k[0].value;
-      if (!best || mult > best.mult) best = { mult, si, s, first: k[0], last: k[k.length - 1] };
-    });
-    if (best && best.mult >= 1.5) {
-      const by = best.mult >= 2 ? `${fmt(Math.round(best.mult * 10) / 10)} times` : `up ${Math.round((best.mult - 1) * 100)}%`;
-      return { si: best.si, text: `${best.s.name} grew fastest: ${by}, from ${fmt(best.first.value)} in ${best.first.x} to ${fmt(best.last.value)} in ${best.last.x}.` };
-    }
-  }
-  let hi = null;
-  t.series.forEach((s, si) => s.points.forEach((p) => {
-    if (p.value !== null && (!hi || p.value > hi.p.value)) hi = { p, s, si };
-  }));
-  return { si: hi.si, text: `Highest value: ${fmt(hi.p.value)}${shortUnit(t)}, ${hi.s.name} at ${hi.p.x}.` };
-}
-
-// The trend of one series in two or three words.
-function trendWord(s) {
-  const k = known(s);
-  if (k.length < 2) return 'not read';
-  const first = k[0].value, last = k[k.length - 1].value;
-  const hi = k.reduce((a, p) => (p.value > a.value ? p : a));
-  const lo = k.reduce((a, p) => (p.value < a.value ? p : a));
-  const range = hi.value - lo.value;
-  if (range <= Math.max(VERIFY_TOLERANCE.abs, VERIFY_TOLERANCE.rel * Math.abs(hi.value))) return 'flat';
-  if (hi !== k[0] && hi !== k[k.length - 1] && hi.value - Math.max(first, last) > 0.25 * range) return `peak in ${hi.x}`;
-  if (lo !== k[0] && lo !== k[k.length - 1] && Math.min(first, last) - lo.value > 0.25 * range) return `dip in ${lo.x}`;
-  return last > first ? 'rising' : last < first ? 'falling' : 'flat';
-}
-
-// Three key facts: highest and lowest with place; the biggest change between neighbours; each trend.
-function keyFacts(t) {
-  let hi = null, lo = null, step = null;
-  t.series.forEach((s) => {
-    s.points.forEach((p, i) => {
-      if (p.value === null) return;
-      if (!hi || p.value > hi.p.value) hi = { p, s };
-      if (!lo || p.value < lo.p.value) lo = { p, s };
-      const q = s.points[i + 1];
-      if (q && q.value !== null && (!step || Math.abs(q.value - p.value) > Math.abs(step.d))) step = { d: q.value - p.value, s, p, q };
-    });
-  });
-  const groups = new Map();
-  t.series.forEach((s) => {
-    const w = trendWord(s);
-    if (!groups.has(w)) groups.set(w, []);
-    groups.get(w).push(s.name);
-  });
-  const facts = [`Highest ${fmt(hi.p.value)} at ${hi.s.name}, ${hi.p.x}; lowest ${fmt(lo.p.value)} at ${lo.s.name}, ${lo.p.x}.`];
-  if (step) facts.push(`Biggest step: ${step.s.name}, ${step.p.x} to ${step.q.x}, ${step.d >= 0 ? 'up' : 'down'} ${fmt(Math.abs(step.d))}.`);
-  facts.push(`${[...groups].map(([w, names]) => `${cap(w)}: ${names.join(', ')}`).join('. ')}.`);
-  return facts;
-}
 
 // Unread values as one plain sentence saying which. Empty when everything was read.
 function unreadText(t) {
@@ -825,10 +733,10 @@ function drawPlot(active) {
     if (i % every === 0 || i === t.xs.length - 1) g.append(svgEl('text', { x: x(i), y: H - 10, 'text-anchor': 'middle', class: 'plot-tick' }, label));
   });
   t.series.forEach((s, si) => {
-    if (si !== active) g.append(svgEl('path', { d: path(s.points.map((p) => [xi(p), p.value])), class: 'plot-other' }));
+    if (si !== active) g.append(svgEl('path', { d: path(course(t, s).map((p) => [xi(p), p.value])), class: 'plot-other' }));
   });
   const s = t.series[active];
-  g.append(svgEl('path', { d: path(s.points.map((p) => [xi(p), p.value])), class: 'plot-active' }));
+  g.append(svgEl('path', { d: path(course(t, s).map((p) => [xi(p), p.value])), class: 'plot-active' }));
   s.points.forEach((p) => {
     if (p.value !== null) g.append(svgEl('circle', { cx: x(xi(p)), cy: y(p.value), r: 5, class: 'plot-dot' }));
   });
@@ -865,11 +773,6 @@ function statusText() {
 
 function showStatus() {
   if (state.table && state.table.count) el.status.textContent = statusText();
-}
-
-function cap(text) {
-  const s = tidy(text);
-  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 function notKnownText(what) {
@@ -909,7 +812,6 @@ function showNotKnown(reason) {
 
 // ---------- the reading as a table ----------
 
-const fmt = (n) => n.toLocaleString('en-GB', { maximumFractionDigits: 2 });
 const fmtOrNot = (v) => (v === null ? 'not known' : fmt(v));
 
 function cellAt(si, pi) {
@@ -1128,23 +1030,11 @@ function selectClaim(si, pi) {
   say(text);
 }
 
-function trendText(si) {
-  const s = state.table.series[si];
-  const pts = s.points.filter((p) => p.value !== null);
-  if (pts.length < 2) return `Not known: the trend of ${s.name}, with fewer than 2 values read. ${FIND_OUT}`;
-  const first = pts[0], last = pts[pts.length - 1];
-  const hi = pts.reduce((a, p) => (p.value > a.value ? p : a));
-  const lo = pts.reduce((a, p) => (p.value < a.value ? p : a));
-  const d = last.value - first.value;
-  const move = d > 0 ? `rises by ${fmt(d)}` : d < 0 ? `falls by ${fmt(-d)}` : 'ends level';
-  return `${s.name} ${move}, from ${fmt(first.value)} at ${first.x} to ${fmt(last.value)} at ${last.x}. Highest ${fmt(hi.value)} at ${hi.x}, lowest ${fmt(lo.value)} at ${lo.x}.`;
-}
-
 // T: the series as one glide, then its trend in two sentences, by plain code from the table.
 async function trend(si) {
   const seq = act();
   const s = state.table.series[si];
-  const text = trendText(si);
+  const text = trendText(state.table, s) || `Not known: the trend of ${s.name}, with fewer than 2 values read. ${FIND_OUT}`;
   const src = document.createElement('p');
   src.append(mark('derived', 'Derived by plain code from the table.'));
   showClaim(para('claim-head', `Trend, ${s.name}`), para('', text), src);
@@ -1157,20 +1047,8 @@ async function trend(si) {
 
 // ---------- the summary, by plain code from the table: one sentence ----------
 
-function summaryText() {
-  const t = state.table;
-  let lo = null, hi = null;
-  t.series.forEach((s) => s.points.forEach((p) => {
-    if (p.value === null) return;
-    if (!lo || p.value < lo.value) lo = { ...p, name: s.name };
-    if (!hi || p.value > hi.value) hi = { ...p, name: s.name };
-  }));
-  const kind = t.kind.charAt(0).toUpperCase() + t.kind.slice(1);
-  return `${kind}, ${t.series.length} series${t.unit ? `, in ${t.unit}` : ''}: lowest ${fmt(lo.value)} at ${lo.name}, ${lo.x}; highest ${fmt(hi.value)} at ${hi.name}, ${hi.x}.`;
-}
-
 function showSummary() {
-  const text = summaryText();
+  const text = summaryText(state.table);
   const src = document.createElement('p');
   src.append(mark('derived', 'Derived by plain code from the table.'));
   showClaim(para('claim-head', 'Summary'), para('', text), src);

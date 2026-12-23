@@ -62,6 +62,8 @@ The result is `{ model, effort, seconds, reading }`. This is a shortened `readin
 - The model writes this object, so treat its text as untrusted: never insert it as HTML.
 - `normaliseReading(reading)`, from `hear-the-chart/reading`, turns it into one predictable shape with numbers or
   `null` only. It has no dependencies and runs in the browser.
+  Labels that name a total, such as "Qtr Total", are listed in `totals` and `totalSeries`, so you can keep them out of
+  trends and comparisons.
 
 The reader sets no limits on who calls it or how often. Add your own, as `api/read-chart.js` does for the demo site.
 
