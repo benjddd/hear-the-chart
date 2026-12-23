@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { isTotal, normaliseReading } from '../lib/reading.js';
-import { course, finding, keyFacts, pitchRange, summaryText, trendText, whatText } from '../src/insight.js';
+import { course, finding, isCourse, keyFacts, pitchRange, summaryText, trendText, whatText } from '../src/insight.js';
 
 const chart = (kind, xs, rows) => normaliseReading({
   title: 'Visitors', kind, unit: 'thousands',
@@ -41,6 +41,7 @@ test('growth is still found when a total follows, and across a subtotal in the m
 test('the same chart read the other way round: a total series is not compared with its parts', () => {
   const t = chart('grouped bar chart', ['Site 1', 'Site 2', 'Site 3'], { January: [135, 111, 91], February: [116, 114, 98], 'Qtr Total': [348, 338, 317] });
   assert.equal(finding(t).text, 'Highest value: 135, January at Site 1, not counting Qtr Total.');
+  assert.equal(keyFacts(t)[1], 'Highest in each: January, Site 1 135; February, Site 1 116.');
 });
 
 test('with only a total read, or nothing else to compare, the total is reported', () => {
@@ -53,4 +54,20 @@ test('the recorded samples keep their headlines', async () => {
   assert.equal(await headline('cost-lines'), 'Backup grew fastest: 87.5 times, from 12 in 2018 to 1,050 in 2025.');
   assert.equal(await headline('noise-heatmap'), 'Highest value: 88 dB, Studio at 11:00.');
   assert.equal(await headline('glare'), 'Backup grew fastest: 86.7 times, from 12 in 2018 to 1,040 in 2025.');
+});
+
+test('unrelated items do not grow, rise or step', () => {
+  const t = chart('bar chart', ['Apples', 'Pears', 'Plums'], { North: [10, 20, 40], South: [30, 12, 15] });
+  assert.equal(whatText(t), 'Bar chart: Visitors. 2 series, Apples, Pears, Plums, in thousands.');
+  assert.equal(finding(t).text, 'Highest value: 40, North at Plums.');
+  assert.deepEqual(keyFacts(t), ['Highest 40 at North, Plums; lowest 10 at North, Apples.', 'Highest in each: North, Plums 40; South, Apples 30.']);
+  assert.equal(trendText(t, t.series[0]), 'North: highest 40 at Plums, lowest 10 at Apples.');
+});
+
+test('growth is kept for dates, periods, ages and numbers, and for any line chart', () => {
+  const course = (xs, kind = 'bar chart') => isCourse(chart(kind, xs, { A: xs.map(() => 1) }));
+  for (const xs of [['2019', '2020'], ['Jan', 'Feb', 'Total'], ['Mar 2024', 'Apr 2024'], ['Q1', 'Q2'], ["Q1 '24", 'Q2 2024'], ['Monday', 'Tuesday'], ['Week 1', 'Week 2'],
+    ['09:00', '10:00'], ['9 am', '1 pm'], ['2024-01-31', '2024-02-29'], ['18-24', '25-34', '65+'], ['FY23', 'FY24'], ['10%', '20%'], ['5 km', '10 km'], ['1,000', '2,000']]) assert.ok(course(xs), xs.join());
+  for (const xs of [['Apples', 'Pears'], ['Site 1', 'Site 2'], ['France', 'Spain'], ['Year', 'Month'], ['2019', 'Target'], ['iPhone 15', 'Pixel 9']]) assert.ok(!course(xs), xs.join());
+  assert.ok(course(['Start', 'Finish'], 'line chart'));
 });

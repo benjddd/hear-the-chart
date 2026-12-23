@@ -50,6 +50,29 @@ export function pitchRange(t) {
   return values.length ? { min: Math.min(...values), max: Math.max(...values), log: t.log } : { min: t.min, max: t.max, log: t.log };
 }
 
+// ---------- order: growth and trends need labels that follow one another ----------
+
+const MONTH = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
+const DAY = 'mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?';
+const NAMED = new RegExp(`^(?:${MONTH}|${DAY})$`, 'i');
+const COUNTED = /^(?:q[1-4]|h[12]|(?:fy|cy)?['’]?\d+(?:st|nd|rd|th)?|(?:day|week|wk|month|quarter|half|year|yr|hour|age|w|d|m|y|t)\d*|am|pm|to|e|f)$/i;
+
+// "2019", "Mar 2024", "Q3", "09:00", "Week 4", "2024-01-31", "18-24" and "10 km" follow one another; "Apples" does not.
+function isStep(label) {
+  const s = String(label).trim();
+  if (/^[<>≤≥~+-]?\s*\d[\d.,]*\s*(?:%|\+|°?[a-zµ]{1,3})?$/i.test(s)) return true; // a number, with a unit or without
+  const parts = s.split(/[\s.,:/()–-]+/).filter(Boolean);
+  return parts.every((p) => NAMED.test(p) || COUNTED.test(p)) && parts.some((p) => NAMED.test(p) || /\d/.test(p));
+}
+
+// A line is drawn through things in order; any other chart is a course only when all its labels are steps.
+// "Grew", "rising" and "biggest step" are said of a course only: from Apples to Pears nothing grows.
+export function isCourse(t) {
+  if (/\b(?:line|area)\b/i.test(t.kind)) return true;
+  const xs = t.xs.filter((x) => !t.totals.includes(x));
+  return xs.length > 1 && xs.every(isStep);
+}
+
 // ---------- the sentences ----------
 
 function seriesWord(t) {
@@ -59,7 +82,8 @@ function seriesWord(t) {
 
 export function whatText(t) {
   const xs = t.xs.filter((x) => !t.totals.includes(x));
-  const xr = xs.length > 1 ? `${xs[0]} to ${xs[xs.length - 1]}` : (xs[0] || '');
+  const items = !isCourse(t) && xs.length > 1;
+  const xr = items ? (xs.length > 4 ? `${xs.length} items from ${xs[0]} to ${xs[xs.length - 1]}` : xs.join(', ')) : xs.length > 1 ? `${xs[0]} to ${xs[xs.length - 1]}` : (xs[0] || '');
   const plus = t.totals.length ? ` plus ${t.totals.length > 2 ? 'totals' : t.totals.join(' and ')}` : '';
   return `${cap(t.kind)}${t.title ? `: ${t.title}` : ''}. ${t.series.length} ${seriesWord(t)}, ${xr}${plus}${t.unit ? `, in ${t.unit}` : ''}.`;
 }
@@ -67,7 +91,7 @@ export function whatText(t) {
 // The single most notable finding, in this order: an overtake; the fastest growth; the largest value.
 export function finding(t) {
   const kind = t.kind.toLowerCase();
-  const ordered = !/heat/.test(kind); // a heatmap row is not a course over time
+  const ordered = !/heat/.test(kind) && isCourse(t); // a heatmap row is not a course over time
   const lineLike = ordered && !/panel|bar/.test(kind);
   const { series, note } = comparable(t);
   if (lineLike && series.length > 1) {
@@ -115,10 +139,8 @@ function trendWord(points) {
   return last > first ? 'rising' : last < first ? 'falling' : 'flat';
 }
 
-// Key facts: highest and lowest with place; the biggest change between neighbours; each trend; a lone total's values.
-export function keyFacts(t) {
-  const { series, note } = comparable(t);
-  const { hi, lo } = extremes(series);
+// The biggest change between neighbours, and each trend.
+function courseFacts(t, series) {
   let step = null;
   series.forEach((s) => s.points.forEach((p, i) => {
     const q = s.points[i + 1];
@@ -131,9 +153,25 @@ export function keyFacts(t) {
     if (!groups.has(w)) groups.set(w, []);
     groups.get(w).push(s.name);
   });
-  const facts = [`Highest ${fmt(hi.p.value)} at ${hi.s.name}, ${hi.p.x}; lowest ${fmt(lo.p.value)} at ${lo.s.name}, ${lo.p.x}${note}.`];
+  const facts = [];
   if (step) facts.push(`Biggest step: ${step.s.name}, ${step.p.x} to ${step.q.x}, ${step.d >= 0 ? 'up' : 'down'} ${fmt(Math.abs(step.d))}.`);
   facts.push(`${[...groups].map(([w, names]) => `${cap(w)}: ${names.join(', ')}`).join('. ')}.`);
+  return facts;
+}
+
+// For items in no order: where each series is highest.
+function itemFacts(series) {
+  if (series.length < 2 || series.length > 4) return [];
+  const tops = series.map((s) => ({ s, hi: extremes([s]).hi })).filter((x) => x.hi);
+  return [`Highest in each: ${tops.map(({ s, hi }) => `${s.name}, ${hi.p.x} ${fmt(hi.p.value)}`).join('; ')}.`];
+}
+
+// Key facts: highest and lowest with place; then what fits a course or a set of items; then a lone total's values.
+export function keyFacts(t) {
+  const { series, note } = comparable(t);
+  const { hi, lo } = extremes(series);
+  const facts = [`Highest ${fmt(hi.p.value)} at ${hi.s.name}, ${hi.p.x}; lowest ${fmt(lo.p.value)} at ${lo.s.name}, ${lo.p.x}${note}.`];
+  facts.push(...(isCourse(t) ? courseFacts(t, series) : itemFacts(series)));
   if (t.totals.length === 1 && t.series.length <= 4) {
     const values = t.series.map((s) => ({ name: s.name, p: s.points.find((p) => p.x === t.totals[0]) })).filter((v) => v.p && v.p.value !== null);
     if (values.length) facts.push(`${t.totals[0]}: ${values.map((v) => `${v.name} ${fmt(v.p.value)}`).join(', ')}.`);
@@ -149,8 +187,10 @@ export function trendText(t, s) {
   const { hi, lo } = extremes([{ points: pts }]);
   const d = last.value - first.value;
   const move = d > 0 ? `rises by ${fmt(d)}` : d < 0 ? `falls by ${fmt(-d)}` : 'ends level';
+  const ends = `ighest ${fmt(hi.p.value)} at ${hi.p.x}, lowest ${fmt(lo.p.value)} at ${lo.p.x}.`;
   const totals = known(s.points).filter((p) => t.totals.includes(p.x)).map((p) => ` ${p.x}: ${fmt(p.value)}.`).join('');
-  return `${s.name} ${move}, from ${fmt(first.value)} at ${first.x} to ${fmt(last.value)} at ${last.x}. Highest ${fmt(hi.p.value)} at ${hi.p.x}, lowest ${fmt(lo.p.value)} at ${lo.p.x}.${totals}`;
+  if (!isCourse(t)) return `${s.name}: h${ends}${totals}`;
+  return `${s.name} ${move}, from ${fmt(first.value)} at ${first.x} to ${fmt(last.value)} at ${last.x}. H${ends}${totals}`;
 }
 
 // The whole chart in one sentence.
