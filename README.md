@@ -1,10 +1,12 @@
 # Hear the Chart
 
-Hear the Chart is a free web app that turns a photo or screenshot of a chart into sound, speech and an accessible
+Hear the Chart is an open-source proof of concept that turns a photo or screenshot of a chart into sound, speech and an accessible
 table. It is built for blind and low-vision people who are handed a chart as a picture. It has not yet been tested
 with screen-reader users.
 
-Live at **https://hearthechart.com**.
+Demo at **https://hearthechart.com**: recorded samples always play; live readings are limited.
+
+To use the chart reader in your own software, see [INTEGRATION.md](INTEGRATION.md).
 
 ## How it works
 
@@ -28,8 +30,10 @@ The photo is sent to Claude to be read. This site does not store or log it.
 
 - **Reading accuracy on test charts.** Three charts were drawn from known data (a heatmap, a 16-panel grid and a
   log-scale line chart), photographed on a phone from a laptop screen, and read by the app. Verify compared each
-  reading with the source data. On the log-scale photo, `claude-fable-5-2` read 40 of 40 values within tolerance;
-  the previous model, `claude-fable-5-1`, read 8, 9 and 11 of 40 over three runs with the same photo and settings.
+  reading with the source data. On the log-scale photo, `claude-fable-5-2` read 40 and 38 of 40 values within
+  tolerance over two runs; the previous model, `claude-fable-5-1`, read 8, 9 and 11 of 40 over three runs with the
+  same photo and settings. The gap was much smaller on the heatmap (45 against 43 of 48), and there was none on the
+  16-panel grid (48 of 48 for both).
   This is a small test, not a benchmark.
 - **Unreadable values.** A photo with glare painted over part of the chart returned "Not known" with a reason for
   the covered points, rather than invented values.
@@ -43,7 +47,8 @@ The photo is sent to Claude to be read. This site does not store or log it.
 The first version was built in one evening at the Claude Fable 5.2 Build Day in Tel Aviv on 23 November 2026.
 That exact build is tagged
 [`build-day-2026-11-23`](https://github.com/benjddd/hear-the-chart/releases/tag/build-day-2026-11-23).
-The current version removes the parts that existed only for the live demo and adds the limits a public site needs.
+The current version removes the parts that existed only for the live demo, adds the limits a public site needs, and
+separates the chart reader so that other software can use it.
 
 ## Run it yourself
 
@@ -55,8 +60,9 @@ echo "ANTHROPIC_API_KEY=your-key-here" > .env.local   # git-ignored; read by the
 npm run dev                                           # http://localhost:5173
 ```
 
-`npm run build` writes the static site to `dist/`. The model call lives in `api/read-chart.js`, a serverless
-function; on Vercel it deploys as-is, with `ANTHROPIC_API_KEY` set as an environment variable. The fixed
+`npm run build` writes the static site to `dist/`. The model call lives in `lib/read-chart.js`. The site
+reaches it through `api/read-chart.js`, a serverless function; on Vercel it deploys as-is, with `ANTHROPIC_API_KEY` set
+as an environment variable. `npm test` runs the tests, which make no model call. The fixed
 instruction sent with every image is in `shared/runtime-prompt.js`.
 
 The API route accepts JPEG images only, up to about 3 MB, from the same origin, with a per-address rate limit.

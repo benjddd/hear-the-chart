@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hear the Chart with Chart2Music</title>
+    <meta name="description" content="A chart read from a photo by Hear the Chart, played by the open-source library Chart2Music." />
+    <link rel="canonical" href="https://hearthechart.com/examples/chart2music/" />
+    <style>
+      body { margin: 0 auto; padding: 24px; max-width: 860px; background: #f6f1e7; color: #14213d; font: 20px/1.45 system-ui, sans-serif; }
+      h1, h2 { font-family: Georgia, serif; line-height: 1.15; }
+      a { color: inherit; }
+      img { display: block; width: 100%; height: auto; border: 2px solid #b3a78f; }
+      :focus-visible { outline: 5px solid #d6452b; outline-offset: 3px; }
+      #cc { min-height: 3em; margin-top: 12px; font-weight: 600; }
+      pre { overflow-x: auto; padding: 16px; background: #ebe3d0; font-size: 17px; }
+    </style>
+    <script type="module" src="./main.js"></script>
+  </head>
+  <body>
+    <main>
+      <p><a href="/">Hear the Chart</a></p>
+      <h1>A photo of a chart, played by Chart2Music</h1>
+      <p>Hear the Chart read the values from this photo. <a href="https://www.chart2music.com">Chart2Music</a>, a separate open-source library, plays them. This is a recorded reading, so no model call is made here.</p>
+      <p>Move focus to the chart, then use Left and Right to move along a line, Page Up and Page Down to change line, Space to replay a point, and H for all the keys.</p>
+      <img id="chart" src="/samples/cost-lines.jpg" width="1200" height="750" alt="Phone photo of a line chart of monthly cost by service, 2018 to 2025." />
+      <div id="cc"></div>
+      <h2>The code</h2>
+      <pre tabindex="0" aria-label="Code example"><code>import { c2mChart } from 'chart2music';
+import { toChart2Music } from 'hear-the-chart/chart2music';
+
+c2mChart({
+  ...toChart2Music(reading), // the reading your server returned
+  element: document.getElementById('chart'),
+  cc: document.getElementById('cc'),
+});</code></pre>
+      <p><a href="https://github.com/benjddd/hear-the-chart/blob/main/INTEGRATION.md">Integration guide on GitHub</a></p>
+    </main>
+  </body>
+</html>

@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { defineConfig, loadEnv } from 'vite';
 
 // In dev, /api/read-chart runs the same handler file that Vercel deploys.
@@ -33,4 +34,12 @@ const apiRoute = {
 
 export default defineConfig({
   plugins: [apiRoute],
+  build: {
+    rollupOptions: {
+      input: {
+        main: resolve(import.meta.dirname, 'index.html'),
+        chart2music: resolve(import.meta.dirname, 'examples/chart2music/index.html'),
+      },
+    },
+  },
 });

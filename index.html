@@ -29,8 +29,7 @@
         "description": "Photograph or paste a chart and hear it as sound, speech and an accessible table. Built for blind and low-vision people.",
         "applicationCategory": "AccessibilityApplication",
         "operatingSystem": "Any (web browser)",
-        "isAccessibleForFree": true,
-        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+        "license": "https://github.com/benjddd/hear-the-chart/blob/main/LICENSE"
       }
     </script>
     <script type="module" src="/src/main.js"></script>
@@ -75,7 +74,13 @@
           <input type="file" id="file-input" accept="image/*" hidden aria-hidden="true" tabindex="-1" />
           <button type="button" class="btn" id="btn-camera">Use camera</button>
         </div>
-        <p class="privacy" id="privacy">Your photo is sent to Claude, Anthropic's model, to be read. This site does not store or log it.</p>
+        <div class="samples" role="group" aria-labelledby="samples-label">
+          <p id="samples-label">Or hear a recorded sample:</p>
+          <button type="button" class="btn" data-sample="cost-lines">Line chart</button>
+          <button type="button" class="btn" data-sample="noise-heatmap">Heatmap</button>
+          <button type="button" class="btn" data-sample="glare">Chart with glare</button>
+        </div>
+        <p class="privacy" id="privacy">Live readings are limited; the samples always play. Your photo is sent to Claude, Anthropic's model, to be read. This site does not store or log it.</p>
         <div class="controls" role="group" aria-label="Result actions">
           <button type="button" class="btn" id="btn-play" disabled aria-keyshortcuts="P">Play</button>
           <button type="button" class="btn" id="btn-verify" disabled>Verify</button>
@@ -104,6 +109,16 @@
             </ol>
           </details>
           <details>
+            <summary><h2>Use it in your product</h2></summary>
+            <p>This site is a proof of concept. The code is open source under the MIT licence, and its parts work separately:</p>
+            <ul>
+              <li>The chart reader turns a picture into structured data on your server, with your own API key.</li>
+              <li>That data can feed a sound library you already use. <a href="/examples/chart2music/">Hear a sample in Chart2Music</a>.</li>
+              <li>The whole app can be hosted as it is.</li>
+            </ul>
+            <p><a href="https://github.com/benjddd/hear-the-chart/blob/main/INTEGRATION.md">Read the integration guide on GitHub</a>.</p>
+          </details>
+          <details>
             <summary><h2>Questions</h2></summary>
             <h3>Who is it for?</h3>
             <p>It is built for blind and low-vision people who are handed a chart as a picture. It has not yet been tested with screen-reader users.</p>
@@ -113,8 +128,10 @@
             <p>Line charts, bar charts, small multiples and heatmaps with readable labels work best. A sharp photo taken straight on, without glare, reads best. Readings can be wrong, so check against the source data when it matters.</p>
             <h3>What if a value can't be read?</h3>
             <p>It says "Not known" and gives the reason, rather than guess. The same goes for a whole chart that cannot be read.</p>
-            <h3>Is it free?</h3>
-            <p>Yes.</p>
+            <h3>Can I read my own charts here?</h3>
+            <p>Yes, within limits. Live readings on this site are limited, and the page says so when a limit is reached. To read charts without this site's limits, run the code with your own API key.</p>
+            <h3>What are the samples?</h3>
+            <p>Readings Claude made on 23 November 2026 from phone photos of charts on a laptop screen. They are played back as recorded, without a new reading. The glare was painted on to show what happens when values can't be read.</p>
           </details>
         </section>
 

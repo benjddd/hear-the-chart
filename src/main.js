@@ -1,5 +1,6 @@
 import './style.css';
 import { MODEL_ID } from '../shared/runtime-prompt.js';
+import { normaliseReading, tidy, toNumber } from '../lib/reading.js';
 
 // ---------- fixed things, in one place ----------
 
@@ -38,7 +39,7 @@ const CALL_TEXT = {
   timeout: 'The reading took too long and was stopped. Try a sharper or smaller photo.',
   tooLarge: 'That image is too large (limit about 3 MB).',
   notImage: 'That file could not be read as an image. Supply a photo or picture of a chart.',
-  paused: 'Reading is paused until next month.',
+  paused: 'Reading is paused until next month. The recorded samples still play.',
   busy: 'Too many readings from this connection. Try again in a few minutes.',
   refused: 'The reading was refused. Reload the page and try again.',
   failed: 'The reading failed. Try again in a minute.',
@@ -62,7 +63,7 @@ const el = {
 const state = {
   runId: 0, seq: 0, image: null, label: '', table: null, seconds: 0, verify: null,
   muted: false, stream: null, timers: [], voices: [], playResolve: null, soundUntil: 0,
-  data: null, insight: null, plot: null,
+  data: null, insight: null, plot: null, sample: null,
 };
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -473,6 +474,7 @@ function resetResult() {
   act();
   state.table = null;
   state.verify = null;
+  state.sample = null;
   el.tableWrap.hidden = true;
   el.tHead.textContent = '';
   el.tBody.textContent = '';
@@ -509,7 +511,7 @@ async function run() {
   el.statement.textContent = 'Reading';
   const started = performance.now();
   let lateText = '';
-  const tick = () => { el.status.textContent = `Reading the chart. ${Math.round((performance.now() - started) / 1000)} s so far.${lateText ? ` ${lateText}` : ''}`; };
+  const tick = () => { if (runId !== state.runId) return; el.status.textContent = `Reading the chart. ${Math.round((performance.now() - started) / 1000)} s so far.${lateText ? ` ${lateText}` : ''}`; };
   tick();
   const ticker = setInterval(tick, 1000);
   announce('Reading the chart.');
@@ -568,9 +570,41 @@ async function run() {
   await announceReading();
 }
 
+// ---------- recorded samples: readings Claude returned earlier, played back without a model call ----------
+
+async function playSample(id) {
+  stopCamera();
+  const runId = ++state.runId;
+  resetResult();
+  el.statement.textContent = 'Loading';
+  let sample;
+  try {
+    const res = await fetch(`/samples/${id}.json`);
+    if (!res.ok) throw new Error('sample');
+    sample = await res.json();
+  } catch {
+    if (runId === state.runId) fail('The sample could not be loaded. Try again.', 'The sample could not be loaded. Try again.');
+    return;
+  }
+  if (runId !== state.runId) return;
+  state.image = null;
+  state.sample = {
+    model: sample.model,
+    recorded: sample.recorded,
+    data: { rec: sample.record, name: 'the data the chart was drawn from' },
+  };
+  el.img.src = sample.image;
+  el.img.hidden = false;
+  el.img.alt = 'The sample chart. Its values are in the table.';
+  el.caption.textContent = sample.label;
+  el.figure.hidden = false;
+  renderReading(sample.reading);
+  await announceReading();
+}
+
 // A reading onto the sheet: the table, the headline, the status line. No sound here.
 function renderReading(reading) {
-  const table = normalise(reading);
+  const table = normaliseReading(reading);
   state.table = table;
   if (!table.count) return;
   renderTable(table);
@@ -823,16 +857,14 @@ function speakFacts() {
 
 function statusText() {
   const t = state.table;
-  const base = `${MODEL_ID} read ${t.count} values in ${state.seconds.toFixed(1)} s.`;
+  const base = state.sample
+    ? `Recorded sample: ${state.sample.model} read ${t.count} values on ${state.sample.recorded}. No model call was made.`
+    : `${MODEL_ID} read ${t.count} values in ${state.seconds.toFixed(1)} s.`;
   return t.missing ? `${base} ${t.missing} not read.` : base;
 }
 
 function showStatus() {
   if (state.table && state.table.count) el.status.textContent = statusText();
-}
-
-function tidy(text) {
-  return String(text || '').trim().replace(/[.\s]+$/, '');
 }
 
 function cap(text) {
@@ -876,40 +908,6 @@ function showNotKnown(reason) {
 }
 
 // ---------- the reading as a table ----------
-
-function toNumber(v) {
-  if (typeof v === 'number' && Number.isFinite(v)) return v;
-  if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v.replace(/,/g, '')))) return Number(v.replace(/,/g, ''));
-  return null;
-}
-
-function normalise(reading) {
-  const series = [];
-  const reasons = [];
-  for (const s of Array.isArray(reading.series) ? reading.series : []) {
-    const points = [];
-    for (const p of Array.isArray(s && s.points) ? s.points : []) {
-      const value = toNumber(p && p.value);
-      if (value === null && p && p.reason) reasons.push(String(p.reason));
-      points.push({ x: String(p && p.x !== undefined && p.x !== null ? p.x : ''), value, reason: p && p.reason ? String(p.reason) : '' });
-    }
-    series.push({ name: String((s && s.name) || `Series ${series.length + 1}`), points });
-  }
-  const xs = [];
-  for (const s of series) for (const p of s.points) if (!xs.includes(p.x)) xs.push(p.x);
-  const values = series.flatMap((s) => s.points.map((p) => p.value)).filter((v) => v !== null);
-  const total = series.reduce((n, s) => n + s.points.length, 0);
-  const unreadable = reading.unreadable && String(reading.unreadable).toLowerCase() !== 'null' ? String(reading.unreadable) : '';
-  return {
-    title: reading.title ? String(reading.title) : '',
-    kind: reading.kind ? String(reading.kind) : 'chart',
-    unit: reading.unit ? String(reading.unit) : '',
-    log: String(reading.y_scale || '').toLowerCase().includes('log'),
-    series, xs, count: values.length, missing: total - values.length,
-    min: values.length ? Math.min(...values) : 0, max: values.length ? Math.max(...values) : 0,
-    reason: tidy(reasons[0] || 'the model gave no reason'), unreadable,
-  };
-}
 
 const fmt = (n) => n.toLocaleString('en-GB', { maximumFractionDigits: 2 });
 const fmtOrNot = (v) => (v === null ? 'not known' : fmt(v));
@@ -1224,7 +1222,9 @@ async function verify() {
   const t = state.table;
   if (!t || !t.count) return;
   act();
-  const rec = state.data && state.data.rec;
+  // A sample is checked against the data its chart was drawn from, unless the user has supplied a file since.
+  const data = (state.sample && state.sample.data) || state.data;
+  const rec = data && data.rec;
   if (!rec) {
     state.verify = null;
     const text = 'Verify needs the data behind this chart: choose a CSV or JSON file with Verify against data.';
@@ -1235,7 +1235,7 @@ async function verify() {
     return;
   }
   const rs = recordSeries(rec);
-  const recordName = state.data.name;
+  const recordName = data.name;
 
   // The same plain check for any reading: each value against the record, within the tolerance.
   const check = (valueAt) => {
@@ -1382,6 +1382,7 @@ async function loadData(file) {
     return;
   }
   state.data = { rec, name: file.name };
+  if (state.sample) state.sample.data = null;
   if (state.table && state.table.count) { verify(); return; }
   const text = `Data loaded: ${file.name}. Verify uses it once a chart is read.`;
   el.statusVerify.hidden = false;
@@ -1411,6 +1412,7 @@ el.dataFile.addEventListener('change', () => {
   el.dataFile.value = '';
 });
 el.play.addEventListener('click', replay);
+document.querySelectorAll('[data-sample]').forEach((b) => b.addEventListener('click', () => playSample(b.dataset.sample)));
 
 document.addEventListener('paste', (e) => {
   const f = firstImage(e.clipboardData && e.clipboardData.files);

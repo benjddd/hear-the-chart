@@ -1,6 +1,6 @@
 # Hear the Chart
 
-> Hear the Chart is a free web app that turns a picture of a chart into sound, speech and an accessible table. Built for blind and low-vision people; not yet tested with screen-reader users. You photograph, upload, paste or drop a chart; Claude, Anthropic's model, reads its values; the page plays them as a melody, speaks a one-line headline, and puts every value in a table you can move through by keyboard.
+> Hear the Chart is an open-source proof of concept that turns a picture of a chart into sound, speech and an accessible table. Built for blind and low-vision people; not yet tested with screen-reader users. You photograph, upload, paste or drop a chart; Claude, Anthropic's model, reads its values; the page plays them as a melody, speaks a one-line headline, and puts every value in a table you can move through by keyboard.
 
 ## How it works
 
@@ -15,9 +15,12 @@
 - A value that cannot be read from the picture is marked "Not known", with the reason; it is not guessed.
 - Readings can be wrong. Glare, blur, small print and charts without labelled axes make reading harder. Verify against the source data when it matters.
 - A reading takes from a few seconds to about half a minute, and up to a minute for large or glare-heavy photos.
+- Live readings on the public site are limited. Recorded samples play without a new reading.
 - Sound uses the browser's Web Audio; speech uses the browser's built-in voice.
 
 ## Links
 
 - [Hear the Chart](https://hearthechart.com/)
 - [Source code on GitHub](https://github.com/benjddd/hear-the-chart)
+- [Integration guide](https://github.com/benjddd/hear-the-chart/blob/main/INTEGRATION.md)
+- [Example with Chart2Music](https://hearthechart.com/examples/chart2music/)

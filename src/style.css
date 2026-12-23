@@ -401,3 +401,9 @@ html, body { background: var(--sheet); color: var(--ink); }
 .about p { margin: 0; }
 .about ol { margin: 8px 0 0; padding-inline-start: 24px; }
 .about li { margin: 0 0 4px; }
+
+/* recorded samples: secondary to the main action */
+.samples { display: flex; flex-wrap: wrap; gap: 10px; }
+.samples p { flex: 1 1 100%; margin: 0; }
+.samples .btn { min-height: 44px; padding: 0 12px; font-size: 20px; }
+.about ul { margin: 8px 0; padding-inline-start: 24px; }

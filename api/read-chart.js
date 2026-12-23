@@ -1,8 +1,7 @@
-// One model call: the image and the fixed instructions in, nothing else.
+// The public site's route: checks and limits around the chart reader in lib/read-chart.js.
 // The key is read from the environment on the server side only. It is never logged or returned.
 // The uploaded image is held in memory for the call only: it is not logged, written to disk or stored.
-import Anthropic from '@anthropic-ai/sdk';
-import { RUNTIME_PROMPT, MODEL_ID, EFFORT } from '../shared/runtime-prompt.js';
+import { readChart, ChartReadError } from '../lib/read-chart.js';
 
 const MAX_BASE64 = 4_200_000; // about 3 MB of JPEG
 const LIMIT_MB = 3;
@@ -50,22 +49,6 @@ function isJpegBase64(image) {
   return head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
 }
 
-function isSpendLimit(err) {
-  return err instanceof Anthropic.APIError && err.status === 429
-    && (err.error?.error?.details?.error_code === 'enforced_spend_limit_reached' || err.errorCode === 'enforced_spend_limit_reached');
-}
-
-function extractJson(text) {
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-  try {
-    return JSON.parse(text.slice(start, end + 1));
-  } catch {
-    return null;
-  }
-}
-
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.status(405).json({ ok: false, error: 'method' });
@@ -96,48 +79,14 @@ export default async function handler(req, res) {
     return;
   }
 
-  const started = Date.now();
   try {
-    const client = new Anthropic({ maxRetries: 0, timeout: 90_000 });
-    const message = await client.messages
-      .stream({
-        model: MODEL_ID,
-        max_tokens: 16000,
-        output_config: { effort: EFFORT },
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
-              { type: 'text', text: RUNTIME_PROMPT },
-            ],
-          },
-        ],
-      })
-      .finalMessage();
-
-    const seconds = (Date.now() - started) / 1000;
-    if (message.stop_reason !== 'end_turn') {
-      res.status(502).json({ ok: false, error: 'failed', seconds });
-      return;
-    }
-    const text = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-    const reading = extractJson(text);
-    if (!reading || typeof reading !== 'object') {
-      res.status(502).json({ ok: false, error: 'failed', seconds });
-      return;
-    }
-    res.status(200).json({ ok: true, model: message.model, effort: EFFORT, seconds, reading });
+    const result = await readChart({ image });
+    res.status(200).json({ ok: true, ...result });
   } catch (err) {
     // Nothing from the upstream error (status, message, stack) is returned or logged.
-    if (isSpendLimit(err)) {
-      res.status(503).json({ ok: false, error: 'paused' });
-      return;
-    }
-    if (err instanceof Anthropic.APIConnectionTimeoutError) {
-      res.status(504).json({ ok: false, error: 'timeout' });
-      return;
-    }
-    res.status(502).json({ ok: false, error: 'failed' });
+    const code = err instanceof ChartReadError ? err.code : 'failed';
+    if (code === 'spend_limit') res.status(503).json({ ok: false, error: 'paused' });
+    else if (code === 'timeout') res.status(504).json({ ok: false, error: 'timeout' });
+    else res.status(502).json({ ok: false, error: 'failed' });
   }
 }
